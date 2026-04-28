@@ -1,0 +1,163 @@
+/**
+ * bd6231_pca9685.ino
+ * ============================================================
+ * PCA9685 + BD6231 モーター制御サンプル (Arduino UNO R4)
+ * ============================================================
+ *
+ * PCA9685チャンネル割り当て（1台あたり2ch使用）:
+ *   Motor 0 : FIN=ch0, RIN=ch1
+ *   Motor 1 : FIN=ch2, RIN=ch3
+ *   Motor 2 : FIN=ch4, RIN=ch5
+ *   （台数を増やす場合は以下の MOTORS[] に追加するだけ）
+ *
+ * BD6231 制御ロジック:
+ *   正転 : FIN=PWM, RIN=0
+ *   逆転 : FIN=0,   RIN=PWM
+ *   停止 : FIN=0,   RIN=0
+ *   ブレーキ: FIN=4095, RIN=4095
+ *
+ * ⚠️ 注意:
+ *   BD6231の推奨PWM周波数は20kHz〜100kHz。
+ *   PCA9685の最大出力は約1500Hzのため、仕様外動作になります。
+ *   モーターが唸る場合は許容範囲として使用してください。
+ *
+ * 必要ライブラリ（Arduino IDEのライブラリマネージャからインストール）:
+ *   Adafruit PWM Servo Driver Library
+ *
+ * 配線:
+ *   Arduino SDA (A4) --> PCA9685 SDA
+ *   Arduino SCL (A5) --> PCA9685 SCL
+ *   Arduino 3.3V/5V  --> PCA9685 VCC
+ *   Arduino GND      --> PCA9685 GND
+ *   PCA9685 V+       --> モータードライバ用電源（BD6231のVCC）
+ */
+
+#include <Arduino.h>
+#include <Wire.h>
+#include <Adafruit_PWMServoDriver.h>
+
+// ============================================================
+// 設定
+// ============================================================
+
+// PCA9685のI2Cアドレス（デフォルト: 0x40）
+static constexpr uint8_t DC_ADDR = 0x40;
+
+// PWM周波数（PCA9685の最大値）
+static constexpr float PWM_FREQ = 1000.0f;
+
+// PWMの最大値（12bit = 0〜4095）
+static constexpr uint16_t PWM_MAX = 4095;
+
+// ============================================================
+// モーター設定
+// ============================================================
+static constexpr uint8_t NUM_MOTORS = 3;
+
+struct MotorConfig {
+    uint8_t fin_ch;  // PCA9685 FINチャンネル
+    uint8_t rin_ch;  // PCA9685 RINチャンネル
+};
+
+static const MotorConfig MOTORS[NUM_MOTORS] = {
+    { 0, 1 },  // Motor 0: FIN=ch0, RIN=ch1
+    { 2, 3 },  // Motor 1: FIN=ch2, RIN=ch3
+    { 4, 5 }  // Motor 2: FIN=ch4, RIN=ch5
+};
+
+// ============================================================
+// グローバル
+// ============================================================
+Adafruit_PWMServoDriver dc_pwm = Adafruit_PWMServoDriver(DC_ADDR);
+
+// ============================================================
+// モーター制御関数
+// ============================================================
+
+// speed: 0〜4095（0=停止, 4095=最大）
+// dir:   1=正転, -1=逆転, 0=停止（コースト）
+void setMotor(uint8_t motor_index, int speed, int dir) {
+    if (motor_index >= NUM_MOTORS) return;
+
+    // speedをクランプ
+    if (speed < 0)    speed = 0;
+    if (speed > PWM_MAX) speed = PWM_MAX;
+
+    uint8_t fin = MOTORS[motor_index].fin_ch;
+    uint8_t rin = MOTORS[motor_index].rin_ch;
+
+    if (dir > 0) {
+        // 正転
+        dc_pwm.setPWM(fin, 0, (uint16_t)speed);
+        dc_pwm.setPWM(rin, 0, 0);
+    } else if (dir < 0) {
+        // 逆転
+        dc_pwm.setPWM(fin, 0, 0);
+        dc_pwm.setPWM(rin, 0, (uint16_t)speed);
+    } else {
+        // 停止（コースト）
+        dc_pwm.setPWM(fin, 0, 0);
+        dc_pwm.setPWM(rin, 0, 0);
+    }
+}
+
+// ブレーキ（急停止）
+void brakeMotor(uint8_t motor_index) {
+    if (motor_index >= NUM_MOTORS) return;
+    dc_pwm.setPWM(MOTORS[motor_index].fin_ch, 0, PWM_MAX);
+    dc_pwm.setPWM(MOTORS[motor_index].rin_ch, 0, PWM_MAX);
+}
+
+// 全台停止
+void stopAll() {
+    for (uint8_t i = 0; i < NUM_MOTORS; i++) {
+        setMotor(i, 0, 0);
+    }
+}
+
+// 全台ブレーキ
+void brakeAll() {
+    for (uint8_t i = 0; i < NUM_MOTORS; i++) {
+        brakeMotor(i);
+    }
+}
+
+// ============================================================
+// setup
+// ============================================================
+void setup() {
+    Serial.begin(115200);
+    Serial.println("BD6231 + PCA9685 モーター制御起動");
+
+    dc_pwm.begin();
+    dc_pwm.setPWMFreq(PWM_FREQ);
+    delay(10);
+
+    // 起動時は全台停止
+    stopAll();
+    Serial.println("[OK] PCA9685 初期化完了");
+
+    // ── 動作テスト ──────────────────────────────────────────
+
+    // Motor 0: 正転 50%
+    setMotor(0, PWM_MAX / 2, 1);
+    delay(2000);
+
+    // 全台停止
+    stopAll();
+    Serial.println("全台停止 → loop()へ");
+}
+
+// ============================================================
+// loop（ここから自由に制御）
+// ============================================================
+void loop() {
+    // setMotor(1, PWM_MAX/2, 1);
+    for (uint8_t i = 0; i < NUM_MOTORS; i++) {
+        setMotor(i, PWM_MAX/2, 1);
+        Serial.println(i);
+        delay(3000);
+        stopAll();
+    }
+    delay(3000);
+}
