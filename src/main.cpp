@@ -2,28 +2,37 @@
  * vesc_can_sample.cpp
  * ============================================================
  * VESC CAN Bus サンプルスケッチ (Arduino UNO R4 Minima/WiFi)
- * ── 複数VESC ERPM制御版（正正逆逆 / 逆逆正正 関数対応）──
+ * ── タイマー割り込み版（FspTimer 使用）──
  * ============================================================
  *
- * ERPMについて:
- *   正の値 = 正転 / 負の値 = 逆転
+ * タイマー割り込みの構成:
+ *   Timer A (1ms)    ... CAN再送信フラグ
+ *   Timer B (1000ms) ... 前進・後退切り替えフラグ
+ *   Timer C (1000ms) ... テレメトリ表示フラグ
+ *
+ * ⚠️ ISR内では処理を行わずフラグを立てるだけにすること。
+ *    CAN送信・Serial出力などはすべて loop() 内で実行する。
  *
  * ライブラリ:
  *   vesc_can_bus_uno_r4.h / .cpp を同じフォルダに置くこと
+ *   FspTimer は Arduino UNO R4 コアに内蔵（追加不要）
  */
 
 #include "vesc_can_bus_uno_r4.h"
+#include <FspTimer.h>
 
 // ============================================================
 // 設定
 // ============================================================
 
-static constexpr uint8_t  NUM_VESCS        = 4;
-static constexpr float    TARGET_ERPM      = 10000.0f;
+static constexpr uint8_t  NUM_VESCS         = 4;
+static constexpr float    TARGET_ERPM       = 10000.0f;
 
-static constexpr CanBitRate CAN_BITRATE       = CanBitRate::BR_500k;
-static constexpr uint32_t   CMD_INTERVAL_MS   = 1;
-static constexpr uint32_t   TELEM_INTERVAL_MS = 1000;
+static constexpr CanBitRate CAN_BITRATE     = CanBitRate::BR_500k;
+
+static constexpr float CMD_INTERVAL_HZ      = 1000.0f;   // 1ms ごと
+static constexpr float SWITCH_INTERVAL_HZ   = 0.1f;      // 10秒ごと
+static constexpr float TELEM_INTERVAL_HZ    = 1.0f;      // 1秒ごと
 
 // VESCのIDリスト（順番: ID10, ID11, ID12, ID13）
 static constexpr uint8_t VESC_IDS[NUM_VESCS] = { 10, 11, 12, 13 };
@@ -33,12 +42,56 @@ static constexpr uint8_t VESC_IDS[NUM_VESCS] = { 10, 11, 12, 13 };
 // ============================================================
 VESC_CAN vesc(0, CAN_BITRATE, /*debug=*/false);
 
-uint32_t lastCmdMs   = 0;
-uint32_t lastTelemMs = 0;
-uint8_t  cmdIndex    = 0;
+FspTimer timerCmd;     // CAN再送信用 (1ms)
+FspTimer timerSwitch;  // 前進・後退切り替え用 (1s)
+FspTimer timerTelem;   // テレメトリ表示用 (1s)
 
-// 現在の各VESCのERPM（再送信・ログ表示用）
+// ISR → loop() へ渡すフラグ（volatile必須）
+volatile bool flagCmd    = false;
+volatile bool flagSwitch = false;
+volatile bool flagTelem  = false;
+
+uint8_t cmdIndex  = 0;
+bool    isForward = true;
+
 float currentErpm[NUM_VESCS] = { 0 };
+
+// ============================================================
+// ISR（割り込みハンドラ） ── フラグを立てるだけ
+// ============================================================
+void onTimerCmd(timer_callback_args_t *) {
+    flagCmd = true;
+}
+
+void onTimerSwitch(timer_callback_args_t *) {
+    flagSwitch = true;
+}
+
+void onTimerTelem(timer_callback_args_t *) {
+    flagTelem = true;
+}
+
+// ============================================================
+// タイマー初期化ヘルパー
+// GPTimerCbk_f = void (*)(timer_callback_args_t *)
+// ============================================================
+bool setupTimer(FspTimer &timer, float hz, GPTimerCbk_f callback) {
+    uint8_t timerType = AGT_TIMER;
+    int8_t  timerNum  = FspTimer::get_available_timer(timerType);
+    if (timerNum < 0) {
+        timerType = GPT_TIMER;
+        timerNum  = FspTimer::get_available_timer(timerType);
+    }
+    if (timerNum < 0) return false;
+
+    if (!timer.begin(TIMER_MODE_PERIODIC, timerType, (uint8_t)timerNum,
+                     hz, 0.0f, callback)) return false;
+
+    timer.setup_overflow_irq();
+    timer.open();
+    timer.start();
+    return true;
+}
 
 // ============================================================
 // 基本送信関数
@@ -61,7 +114,7 @@ void driveStop(uint8_t id) {
 // ============================================================
 
 /**
- * 正転・正転・逆転・逆転 で全台を駆動する
+ * 前進: 正転・正転・逆転・逆転
  * ID10=正転, ID11=正転, ID12=逆転, ID13=逆転
  */
 void forward(float erpm) {
@@ -72,7 +125,7 @@ void forward(float erpm) {
 }
 
 /**
- * 逆転・逆転・正転・正転 で全台を駆動する
+ * 後退: 逆転・逆転・正転・正転
  * ID10=逆転, ID11=逆転, ID12=正転, ID13=正転
  */
 void reverse(float erpm) {
@@ -107,32 +160,6 @@ void printTelemetry(const VESC_CAN::Telemetry &t, float targetErpm) {
     Serial.print("    FET Temp       : "); Serial.print(t.tempFET, 1); Serial.println(" °C");
 }
 
-void rotate() {
-    // 1台ずつ時間をずらして再送信（TXバッファ溢れ防止）
-    uint32_t perVescInterval = CMD_INTERVAL_MS / NUM_VESCS;
-    if (millis() - lastCmdMs > perVescInterval) {
-        lastCmdMs = millis();
-        vesc.vesc_set_erpm(VESC_IDS[cmdIndex], currentErpm[cmdIndex]);
-        cmdIndex = (cmdIndex + 1) % NUM_VESCS;
-    }
-
-    // テレメトリ表示
-    if (millis() - lastTelemMs > TELEM_INTERVAL_MS) {
-        lastTelemMs = millis();
-        Serial.println("========== VESC Telemetry ==========");
-        for (uint8_t i = 0; i < NUM_VESCS; i++) {
-            VESC_CAN::Telemetry telem;
-            if (vesc.get_telemetry(VESC_IDS[i], telem)) {
-                printTelemetry(telem, currentErpm[i]);
-            } else {
-                Serial.print("  -- VESC ID="); Serial.print(VESC_IDS[i]);
-                Serial.println(" : テレメトリ未受信 --");
-            }
-        }
-        Serial.println("====================================");
-    }
-}
-
 // ============================================================
 // setup
 // ============================================================
@@ -145,14 +172,53 @@ void setup() {
     }
     Serial.println("[OK] CAN バス初期化成功");
 
+    if (!setupTimer(timerCmd,    CMD_INTERVAL_HZ,    onTimerCmd))    Serial.println("[ERROR] timerCmd 初期化失敗");
+    if (!setupTimer(timerSwitch, SWITCH_INTERVAL_HZ, onTimerSwitch)) Serial.println("[ERROR] timerSwitch 初期化失敗");
+    if (!setupTimer(timerTelem,  TELEM_INTERVAL_HZ,  onTimerTelem))  Serial.println("[ERROR] timerTelem 初期化失敗");
+
+    Serial.println("[開始] 前進");
     forward(TARGET_ERPM);
 }
 
 // ============================================================
-// loop
+// loop  ── フラグを確認して実際の処理を実行する
 // ============================================================
 void loop() {
-    // 受信フレームを処理
     vesc.spin();
-    rotate();
+
+    // CAN 再送信（1ms ごと・1台ずつ分散）
+    if (flagCmd) {
+        flagCmd = false;
+        vesc.vesc_set_erpm(VESC_IDS[cmdIndex], currentErpm[cmdIndex]);
+        cmdIndex = (cmdIndex + 1) % NUM_VESCS;
+    }
+
+    // 前進・後退切り替え（1秒ごと）
+    if (flagSwitch) {
+        flagSwitch = false;
+        isForward = !isForward;
+        if (isForward) {
+            Serial.println("[切替] 前進");
+            forward(TARGET_ERPM);
+        } else {
+            Serial.println("[切替] 後退");
+            reverse(TARGET_ERPM);
+        }
+    }
+
+    // テレメトリ表示（1秒ごと）
+    if (flagTelem) {
+        flagTelem = false;
+        Serial.println("========== VESC Telemetry ==========");
+        for (uint8_t i = 0; i < NUM_VESCS; i++) {
+            VESC_CAN::Telemetry telem;
+            if (vesc.get_telemetry(VESC_IDS[i], telem)) {
+                printTelemetry(telem, currentErpm[i]);
+            } else {
+                Serial.print("  -- VESC ID="); Serial.print(VESC_IDS[i]);
+                Serial.println(" : テレメトリ未受信 --");
+            }
+        }
+        Serial.println("====================================");
+    }
 }
