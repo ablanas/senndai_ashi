@@ -42,12 +42,20 @@
 
 // PCA9685のI2Cアドレス（デフォルト: 0x40）
 static constexpr uint8_t DC_ADDR = 0x40;
+static constexpr uint8_t SE_ADDR = 0x41;
 
 // PWM周波数（PCA9685の最大値）
 static constexpr float PWM_FREQ = 1000.0f;
 
 // PWMの最大値（12bit = 0〜4095）
 static constexpr uint16_t PWM_MAX = 4095;
+
+#define SERVOMIN  150 // This is the 'minimum' pulse length count (out of 4096)
+#define SERVOMAX  600 // This is the 'maximum' pulse length count (out of 4096)
+#define USMIN  600 // This is the rounded 'minimum' microsecond length based on the minimum pulse of 150
+#define USMAX  2400 // This is the rounded 'maximum' microsecond length based on the maximum pulse of 600
+#define SERVO_FREQ 50 // Analog servos run at ~50 Hz updates
+
 
 // ============================================================
 // モーター設定
@@ -69,6 +77,7 @@ static const MotorConfig MOTORS[NUM_MOTORS] = {
 // グローバル
 // ============================================================
 Adafruit_PWMServoDriver dc_pwm = Adafruit_PWMServoDriver(DC_ADDR);
+Adafruit_PWMServoDriver se_pwm = Adafruit_PWMServoDriver(SE_ADDR);
 
 // ============================================================
 // モーター制御関数
@@ -120,6 +129,20 @@ void brakeAll() {
     for (uint8_t i = 0; i < NUM_MOTORS; i++) {
         brakeMotor(i);
     }
+}
+
+void setServoPulse(uint8_t n, double pulse) {
+    double pulselength;
+
+    pulselength = 1000000;   // 1,000,000 us per second
+    pulselength /= SERVO_FREQ;   // Analog servos run at ~60 Hz updates
+    Serial.print(pulselength); Serial.println(" us per period");
+    pulselength /= 4096;  // 12 bits of resolution
+    Serial.print(pulselength); Serial.println(" us per bit");
+    pulse *= 1000000;  // convert input seconds to us
+    pulse /= pulselength;
+    Serial.println(pulse);
+    se_pwm.setPWM(n, 0, pulse);
 }
 
 // ============================================================
