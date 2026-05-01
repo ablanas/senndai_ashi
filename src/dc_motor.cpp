@@ -154,21 +154,15 @@ void setup() {
 
     dc_pwm.begin();
     dc_pwm.setPWMFreq(PWM_FREQ);
+    se_pwm.begin();
+    se_pwm.setOscillatorFrequency(27000000);
+    se_pwm.setPWMFreq(SERVO_FREQ);
     delay(10);
 
     // 起動時は全台停止
     stopAll();
     Serial.println("[OK] PCA9685 初期化完了");
 
-    // ── 動作テスト ──────────────────────────────────────────
-
-    // Motor 0: 正転 50%
-    setMotor(0, PWM_MAX / 2, 1);
-    delay(2000);
-
-    // 全台停止
-    stopAll();
-    Serial.println("全台停止 → loop()へ");
 }
 
 // ============================================================
@@ -183,4 +177,26 @@ void loop() {
         stopAll();
     }
     delay(3000);
+    for (uint16_t pulselen = SERVOMIN; pulselen < SERVOMAX; pulselen++) {
+        se_pwm.setPWM(0, 0, pulselen);
+    }
+    delay(500);
+    for (uint16_t pulselen = SERVOMAX; pulselen > SERVOMIN; pulselen--) {
+        se_pwm.setPWM(0, 0, pulselen);
+    }
+
+    delay(500);
+
+    // Drive each servo one at a time using writeMicroseconds(), it's not precise due to calculation rounding!
+    // The writeMicroseconds() function is used to mimic the Arduino Servo library writeMicroseconds() behavior. 
+    for (uint16_t microsec = USMIN; microsec < USMAX; microsec++) {
+        se_pwm.writeMicroseconds(0, microsec);
+    }
+
+    delay(500);
+    for (uint16_t microsec = USMAX; microsec > USMIN; microsec--) {
+        se_pwm.writeMicroseconds(0, microsec);
+    }
+
+    delay(500);
 }
