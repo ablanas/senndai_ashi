@@ -170,33 +170,19 @@ void setup() {
 // ============================================================
 void loop() {
     // setMotor(1, PWM_MAX/2, 1);
-    for (uint8_t i = 0; i < NUM_MOTORS; i++) {
-        setMotor(i, PWM_MAX/2, 1);
-        Serial.println(i);
-        delay(3000);
-        stopAll();
-    }
+    // for (uint8_t i = 0; i < NUM_MOTORS; i++) {
+    //     setMotor(i, PWM_MAX/2, 1);
+    //     Serial.println(i);
+    //     delay(3000);
+    //     stopAll();
+    // }
     delay(3000);
-    for (uint16_t pulselen = SERVOMIN; pulselen < SERVOMAX; pulselen++) {
-        se_pwm.setPWM(0, 0, pulselen);
+    for(int j = 0; j < 30; j++) {
+        for(uint8_t i = 0; i < 7; i++) {
+            se_pwm.writeMicroseconds(0, j*100);
+            Serial.println(j*100);
+        }
+        delay(5000);
     }
-    delay(500);
-    for (uint16_t pulselen = SERVOMAX; pulselen > SERVOMIN; pulselen--) {
-        se_pwm.setPWM(0, 0, pulselen);
-    }
-
-    delay(500);
-
-    // Drive each servo one at a time using writeMicroseconds(), it's not precise due to calculation rounding!
-    // The writeMicroseconds() function is used to mimic the Arduino Servo library writeMicroseconds() behavior. 
-    for (uint16_t microsec = USMIN; microsec < USMAX; microsec++) {
-        se_pwm.writeMicroseconds(0, microsec);
-    }
-
-    delay(500);
-    for (uint16_t microsec = USMAX; microsec > USMIN; microsec--) {
-        se_pwm.writeMicroseconds(0, microsec);
-    }
-
-    delay(500);
 }
+

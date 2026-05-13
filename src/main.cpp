@@ -26,7 +26,7 @@
 // ============================================================
 
 static constexpr uint8_t  NUM_VESCS         = 4;
-static constexpr float    TARGET_ERPM       = 10000.0f;
+static constexpr float    TARGET_ERPM       = 20000.0f;
 
 static constexpr CanBitRate CAN_BITRATE     = CanBitRate::BR_500k;
 
@@ -56,6 +56,11 @@ bool    isForward = true;
 
 float currentErpm[NUM_VESCS] = { 0 };
 
+int speed = 0;
+unsigned long startTime;
+unsigned long currentTime;
+int state = 0;
+
 // ============================================================
 // ISR（割り込みハンドラ） ── フラグを立てるだけ
 // ============================================================
@@ -63,9 +68,6 @@ void onTimerCmd(timer_callback_args_t *) {
     flagCmd = true;
 }
 
-void onTimerSwitch(timer_callback_args_t *) {
-    flagSwitch = true;
-}
 
 void onTimerTelem(timer_callback_args_t *) {
     flagTelem = true;
@@ -135,6 +137,13 @@ void reverse(float erpm) {
     driveForward(VESC_IDS[3], erpm);  currentErpm[3] =  abs(erpm);
 }
 
+void left(float erpm) {
+    driveReverse(VESC_IDS[0], erpm);  currentErpm[0] = -abs(erpm);
+    driveForward(VESC_IDS[1], erpm*0.5);  currentErpm[1] =  abs(erpm*0.5);
+    driveForward(VESC_IDS[2], erpm);  currentErpm[2] =  abs(erpm);
+    driveReverse(VESC_IDS[3], erpm*0.5);  currentErpm[3] = -abs(erpm*0.5);
+}
+
 /**
  * 全台停止
  */
@@ -173,11 +182,11 @@ void setup() {
     Serial.println("[OK] CAN バス初期化成功");
 
     if (!setupTimer(timerCmd,    CMD_INTERVAL_HZ,    onTimerCmd))    Serial.println("[ERROR] timerCmd 初期化失敗");
-    if (!setupTimer(timerSwitch, SWITCH_INTERVAL_HZ, onTimerSwitch)) Serial.println("[ERROR] timerSwitch 初期化失敗");
     if (!setupTimer(timerTelem,  TELEM_INTERVAL_HZ,  onTimerTelem))  Serial.println("[ERROR] timerTelem 初期化失敗");
 
     Serial.println("[開始] 前進");
-    forward(TARGET_ERPM);
+    startTime = millis();
+
 }
 
 // ============================================================
@@ -193,17 +202,42 @@ void loop() {
         cmdIndex = (cmdIndex + 1) % NUM_VESCS;
     }
 
-    // 前進・後退切り替え（1秒ごと）
-    if (flagSwitch) {
-        flagSwitch = false;
-        isForward = !isForward;
-        if (isForward) {
-            Serial.println("[切替] 前進");
-            forward(TARGET_ERPM);
-        } else {
-            Serial.println("[切替] 後退");
-            reverse(TARGET_ERPM);
-        }
+    currentTime = millis();
+    switch(state) {
+        case 0:
+            reverse(1);
+            if (currentTime - startTime >= 5000) {
+                state = 2;
+                startTime = currentTime;
+            }
+            break;
+        case 1:
+            if((currentTime - startTime)*3 <= TARGET_ERPM) {
+                reverse((currentTime - startTime)*3);
+            } else {
+                reverse(TARGET_ERPM);
+            }
+            if(currentTime - startTime >= 13000) {
+                state = 2;
+                startTime = currentTime;
+                reverse(1);
+            }
+            break;
+        case 2:
+            if((currentTime - startTime)*5 <= TARGET_ERPM) {
+                left((currentTime - startTime)*5);
+            } else {
+                left(TARGET_ERPM);
+            }
+            if(currentTime - startTime >= 15000) {
+                state = 3;
+                startTime = currentTime;
+                reverse(1);
+            }
+            break;
+        case 3:
+            reverse(1);
+            break;
     }
 
     // テレメトリ表示（1秒ごと）
