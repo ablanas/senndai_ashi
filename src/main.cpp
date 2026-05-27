@@ -20,6 +20,9 @@
 
 #include "vesc_can_bus_uno_r4.h"
 #include <FspTimer.h>
+#include <Arduino.h>
+#include <Wire.h>
+#include <Adafruit_PWMServoDriver.h>
 
 // ============================================================
 // 設定
@@ -33,9 +36,30 @@ static constexpr CanBitRate CAN_BITRATE     = CanBitRate::BR_500k;
 static constexpr float CMD_INTERVAL_HZ      = 1000.0f;   // 1ms ごと
 static constexpr float SWITCH_INTERVAL_HZ   = 0.1f;      // 10秒ごと
 static constexpr float TELEM_INTERVAL_HZ    = 1.0f;      // 1秒ごと
+static constexpr float DC_INTERVAL_HZ      = 100.0f;    // 10ms ごと
 
 // VESCのIDリスト（順番: ID10, ID11, ID12, ID13）
 static constexpr uint8_t VESC_IDS[NUM_VESCS] = { 10, 11, 12, 13 };
+
+static constexpr uint8_t DC_ADDR = 0x40;
+
+static constexpr float PWM_FREQ = 1000.0f;
+
+static constexpr uint16_t PWM_MAX = 4095;
+
+static constexpr uint8_t NUM_DC_MOTORS = 4;
+
+struct MotorConfig {
+    uint8_t fin_ch;  // PCA9685 FINチャンネル
+    uint8_t rin_ch;  // PCA9685 RINチャンネル
+};
+
+static const MotorConfig MOTORS[NUM_DC_MOTORS] = {
+    { 0, 1 },  // Motor 0: FIN=ch0, RIN=ch1
+    { 2, 3 },  // Motor 1: FIN=ch2, RIN=ch3
+    { 4, 5 },  // Motor 2: FIN=ch4, RIN=ch5
+    { 6, 7 }  // Motor 3: FIN=ch6, RIN=ch7
+};
 
 // ============================================================
 // グローバル
@@ -45,21 +69,28 @@ VESC_CAN vesc(0, CAN_BITRATE, /*debug=*/false);
 FspTimer timerCmd;     // CAN再送信用 (1ms)
 FspTimer timerSwitch;  // 前進・後退切り替え用 (1s)
 FspTimer timerTelem;   // テレメトリ表示用 (1s)
+FspTimer timerDC;     // DCモーター制御用 (10ms)
 
 // ISR → loop() へ渡すフラグ（volatile必須）
 volatile bool flagCmd    = false;
 volatile bool flagSwitch = false;
 volatile bool flagTelem  = false;
+volatile bool flagDC = false;
 
 uint8_t cmdIndex  = 0;
+uint8_t DCCmdIndex = 0;
 bool    isForward = true;
 
 float currentErpm[NUM_VESCS] = { 0 };
+int DCCurrentPwm[NUM_DC_MOTORS] = { 0 };
+int lastDCPwm[NUM_DC_MOTORS] = {0};
 
 int speed = 0;
 unsigned long startTime;
 unsigned long currentTime;
 int state = 0;
+
+Adafruit_PWMServoDriver dc_pwm = Adafruit_PWMServoDriver(DC_ADDR);
 
 // ============================================================
 // ISR（割り込みハンドラ） ── フラグを立てるだけ
@@ -71,6 +102,10 @@ void onTimerCmd(timer_callback_args_t *) {
 
 void onTimerTelem(timer_callback_args_t *) {
     flagTelem = true;
+}
+
+void onTimerDC(timer_callback_args_t *) {
+    flagDC = true;
 }
 
 // ============================================================
@@ -87,7 +122,7 @@ bool setupTimer(FspTimer &timer, float hz, GPTimerCbk_f callback) {
     if (timerNum < 0) return false;
 
     if (!timer.begin(TIMER_MODE_PERIODIC, timerType, (uint8_t)timerNum,
-                     hz, 0.0f, callback)) return false;
+                    hz, 0.0f, callback)) return false;
 
     timer.setup_overflow_irq();
     timer.open();
@@ -120,10 +155,10 @@ void driveStop(uint8_t id) {
  * ID10=正転, ID11=正転, ID12=逆転, ID13=逆転
  */
 void forward(float erpm) {
-    driveForward(VESC_IDS[0], erpm);  currentErpm[0] =  abs(erpm);
-    driveForward(VESC_IDS[1], erpm);  currentErpm[1] =  abs(erpm);
-    driveReverse(VESC_IDS[2], erpm);  currentErpm[2] = -abs(erpm);
-    driveReverse(VESC_IDS[3], erpm);  currentErpm[3] = -abs(erpm);
+    currentErpm[0] =  abs(erpm);
+    currentErpm[1] =  abs(erpm);
+    currentErpm[2] = -abs(erpm);
+    currentErpm[3] = -abs(erpm);
 }
 
 /**
@@ -131,17 +166,17 @@ void forward(float erpm) {
  * ID10=逆転, ID11=逆転, ID12=正転, ID13=正転
  */
 void reverse(float erpm) {
-    driveReverse(VESC_IDS[0], erpm);  currentErpm[0] = -abs(erpm);
-    driveReverse(VESC_IDS[1], erpm);  currentErpm[1] = -abs(erpm);
-    driveForward(VESC_IDS[2], erpm);  currentErpm[2] =  abs(erpm);
-    driveForward(VESC_IDS[3], erpm);  currentErpm[3] =  abs(erpm);
+    currentErpm[0] = -abs(erpm);
+    currentErpm[1] = -abs(erpm);
+    currentErpm[2] =  abs(erpm);
+    currentErpm[3] =  abs(erpm);
 }
 
 void left(float erpm) {
-    driveReverse(VESC_IDS[0], erpm);  currentErpm[0] = -abs(erpm);
-    driveForward(VESC_IDS[1], erpm*0.5);  currentErpm[1] =  abs(erpm*0.5);
-    driveForward(VESC_IDS[2], erpm);  currentErpm[2] =  abs(erpm);
-    driveReverse(VESC_IDS[3], erpm*0.5);  currentErpm[3] = -abs(erpm*0.5);
+    currentErpm[0] = -abs(erpm);
+    currentErpm[1] =  abs(erpm*0.5);
+    currentErpm[2] =  abs(erpm);
+    currentErpm[3] = -abs(erpm*0.5);
 }
 
 /**
@@ -151,6 +186,36 @@ void driveAllStop() {
     for (uint8_t i = 0; i < NUM_VESCS; i++) {
         driveStop(VESC_IDS[i]);
         currentErpm[i] = 0;
+    }
+}
+
+// ============================================================
+// モーター制御関数
+// ============================================================
+
+// speed: -4095〜4095（0=停止, 4095=最大）
+void setMotor(uint8_t motor_index, int speed) {
+    if (motor_index >= NUM_DC_MOTORS) return;
+
+    // speedをクランプ
+    if (speed < -PWM_MAX) speed = -PWM_MAX;
+    if (speed > PWM_MAX) speed = PWM_MAX;
+
+    uint8_t fin = MOTORS[motor_index].fin_ch;
+    uint8_t rin = MOTORS[motor_index].rin_ch;
+
+    if (speed > 0) {
+        // 正転
+        dc_pwm.setPWM(fin, 0, (uint16_t)speed);
+        dc_pwm.setPWM(rin, 0, 0);
+    } else if (speed < 0) {
+        // 逆転
+        dc_pwm.setPWM(fin, 0, 0);
+        dc_pwm.setPWM(rin, 0, (uint16_t)(-speed));
+    } else {
+        // 停止（コースト）
+        dc_pwm.setPWM(fin, 0, 0);
+        dc_pwm.setPWM(rin, 0, 0);
     }
 }
 
@@ -181,9 +246,13 @@ void setup() {
     }
     Serial.println("[OK] CAN バス初期化成功");
 
+    dc_pwm.begin();
+    dc_pwm.setPWMFreq(PWM_FREQ);
+    Wire.setClock(400000);
+
     if (!setupTimer(timerCmd,    CMD_INTERVAL_HZ,    onTimerCmd))    Serial.println("[ERROR] timerCmd 初期化失敗");
     if (!setupTimer(timerTelem,  TELEM_INTERVAL_HZ,  onTimerTelem))  Serial.println("[ERROR] timerTelem 初期化失敗");
-
+    if (!setupTimer(timerDC,     DC_INTERVAL_HZ,     onTimerDC))     Serial.println("[ERROR] timerDC 初期化失敗");
     Serial.println("[開始] 前進");
     startTime = millis();
 
@@ -202,12 +271,25 @@ void loop() {
         cmdIndex = (cmdIndex + 1) % NUM_VESCS;
     }
 
+    if (flagDC) {
+        flagDC = false;
+
+        if (DCCurrentPwm[DCCmdIndex] != lastDCPwm[DCCmdIndex]) {
+
+            setMotor(DCCmdIndex, DCCurrentPwm[DCCmdIndex]);
+
+            lastDCPwm[DCCmdIndex] = DCCurrentPwm[DCCmdIndex];
+        }
+
+        DCCmdIndex = (DCCmdIndex + 1) % NUM_DC_MOTORS;
+    }
+
     currentTime = millis();
     switch(state) {
         case 0:
             reverse(1);
             if (currentTime - startTime >= 5000) {
-                state = 2;
+                state = 1;
                 startTime = currentTime;
             }
             break;
@@ -219,6 +301,7 @@ void loop() {
             }
             if(currentTime - startTime >= 13000) {
                 state = 2;
+                DCCurrentPwm[1] = PWM_MAX/2;
                 startTime = currentTime;
                 reverse(1);
             }
@@ -229,7 +312,8 @@ void loop() {
             } else {
                 left(TARGET_ERPM);
             }
-            if(currentTime - startTime >= 15000) {
+            if(currentTime - startTime >= 12000) {
+                DCCurrentPwm[1] = 0;
                 state = 3;
                 startTime = currentTime;
                 reverse(1);
@@ -237,6 +321,10 @@ void loop() {
             break;
         case 3:
             reverse(1);
+            break;
+        case -1:
+            DCCurrentPwm[1] = -PWM_MAX/2;
+
             break;
     }
 

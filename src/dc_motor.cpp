@@ -60,7 +60,7 @@ static constexpr uint16_t PWM_MAX = 4095;
 // ============================================================
 // モーター設定
 // ============================================================
-static constexpr uint8_t NUM_MOTORS = 3;
+static constexpr uint8_t NUM_MOTORS = 4;
 
 struct MotorConfig {
     uint8_t fin_ch;  // PCA9685 FINチャンネル
@@ -70,7 +70,8 @@ struct MotorConfig {
 static const MotorConfig MOTORS[NUM_MOTORS] = {
     { 0, 1 },  // Motor 0: FIN=ch0, RIN=ch1
     { 2, 3 },  // Motor 1: FIN=ch2, RIN=ch3
-    { 4, 5 }  // Motor 2: FIN=ch4, RIN=ch5
+    { 4, 5 },  // Motor 2: FIN=ch4, RIN=ch5
+    { 6, 7 }  // Motor 3: FIN=ch6, RIN=ch7
 };
 
 // ============================================================
@@ -154,9 +155,10 @@ void setup() {
 
     dc_pwm.begin();
     dc_pwm.setPWMFreq(PWM_FREQ);
-    se_pwm.begin();
-    se_pwm.setOscillatorFrequency(27000000);
-    se_pwm.setPWMFreq(SERVO_FREQ);
+    // se_pwm.begin();
+    // se_pwm.setOscillatorFrequency(27000000);
+    // se_pwm.setPWMFreq(SERVO_FREQ);
+    Wire.setClock(50000);
     delay(10);
 
     // 起動時は全台停止
@@ -169,20 +171,19 @@ void setup() {
 // loop（ここから自由に制御）
 // ============================================================
 void loop() {
-    // setMotor(1, PWM_MAX/2, 1);
-    // for (uint8_t i = 0; i < NUM_MOTORS; i++) {
-    //     setMotor(i, PWM_MAX/2, 1);
-    //     Serial.println(i);
-    //     delay(3000);
-    //     stopAll();
+
+    setMotor(1, PWM_MAX/2, 1);
+    delay(10000);
+    setMotor(1, PWM_MAX/2, -1);
+    delay(10000);
+
+
+    // for(int j = 0; j < 30; j++) {
+    //     for(uint8_t i = 0; i < 7; i++) {
+    //         se_pwm.writeMicroseconds(0, j*100);
+    //         Serial.println(j*100);
+    //     }
+    //     delay(5000);
     // }
-    delay(3000);
-    for(int j = 0; j < 30; j++) {
-        for(uint8_t i = 0; i < 7; i++) {
-            se_pwm.writeMicroseconds(0, j*100);
-            Serial.println(j*100);
-        }
-        delay(5000);
-    }
 }
 
