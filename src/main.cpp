@@ -301,7 +301,6 @@ void loop() {
             }
             if(currentTime - startTime >= 13000) {
                 state = 2;
-                DCCurrentPwm[1] = PWM_MAX/2;
                 startTime = currentTime;
                 reverse(1);
             }
@@ -312,15 +311,79 @@ void loop() {
             } else {
                 left(TARGET_ERPM);
             }
-            if(currentTime - startTime >= 12000) {
-                DCCurrentPwm[1] = 0;
+            if(currentTime - startTime >= 6000) {
                 state = 3;
                 startTime = currentTime;
                 reverse(1);
             }
             break;
         case 3:
-            reverse(1);
+            if((currentTime - startTime)*5 <= TARGET_ERPM) {
+                reverse((currentTime - startTime)*5);
+            } else {
+                reverse(TARGET_ERPM);
+            }
+            if(currentTime - startTime >= 3000) {
+                state = 4;
+                startTime = currentTime;
+                reverse(1);
+                DCCurrentPwm[1] = PWM_MAX/2;
+            }
+            break;
+        case 4:
+            if(currentTime - startTime >= 11000) {
+                state = 5;
+                startTime = currentTime;
+                DCCurrentPwm[1] = 0;
+            }
+            break;
+        case 5:
+            if((currentTime - startTime)*5 <= TARGET_ERPM) {
+                left((currentTime - startTime)*5);
+            } else {
+                left(TARGET_ERPM);
+            }
+            if(currentTime - startTime >= 8000) {
+                state = 6;
+                startTime = currentTime;
+                reverse(1);
+            }
+            break;
+        case 6:
+            if((currentTime - startTime)*5 <= TARGET_ERPM) {
+                reverse((currentTime - startTime)*5);
+            } else {
+                reverse(TARGET_ERPM);
+            }
+            if(currentTime - startTime >= 4000) {
+                state = 7;
+                startTime = currentTime;
+                reverse(1);
+                DCCurrentPwm[0] = PWM_MAX;
+                DCCurrentPwm[2] = -PWM_MAX;
+            }
+            break;
+        case 7:
+            if((currentTime - startTime)*5 <= TARGET_ERPM/4) {
+                forward((currentTime - startTime)*5);
+            } else {
+                forward(TARGET_ERPM/4);
+            }
+            if(currentTime - startTime >= 30000) {
+                state = 8;
+                startTime = currentTime;
+                forward(1);
+                DCCurrentPwm[0] = 0;
+                DCCurrentPwm[2] = 0;
+                DCCurrentPwm[1] = -PWM_MAX/2;
+            }
+            break;
+        case 8:
+            if(currentTime - startTime >= 10000) {
+                state = 5;
+                startTime = currentTime;
+                DCCurrentPwm[1] = 0;
+            }
             break;
         case -1:
             DCCurrentPwm[1] = -PWM_MAX/2;
