@@ -61,6 +61,8 @@ static const MotorConfig MOTORS[NUM_DC_MOTORS] = {
     { 6, 7 }  // Motor 3: FIN=ch6, RIN=ch7
 };
 
+static constexpr uint8_t START_BUTTON_PIN = 2; // スタートボタンのピン番号
+static constexpr uint8_t MAKITORI_BUTTON_PIN = 3; // マキトリボタンのピン番号
 // ============================================================
 // グローバル
 // ============================================================
@@ -239,6 +241,7 @@ void printTelemetry(const VESC_CAN::Telemetry &t, float targetErpm) {
 // ============================================================
 void setup() {
     Serial.begin(115200);
+    pinMode(START_BUTTON_PIN, INPUT_PULLDOWN);
 
     if (!vesc.initialize()) {
         Serial.println("[ERROR] CAN バス初期化失敗");
@@ -288,8 +291,12 @@ void loop() {
     switch(state) {
         case 0:
             reverse(1);
-            if (currentTime - startTime >= 5000) {
+            if(digitalRead(START_BUTTON_PIN) == HIGH) {
                 state = 1;
+                startTime = currentTime;
+            }
+            if(digitalRead(MAKITORI_BUTTON_PIN) == HIGH) {
+                state = -1;
                 startTime = currentTime;
             }
             break;
@@ -379,14 +386,19 @@ void loop() {
             }
             break;
         case 8:
-            if(currentTime - startTime >= 10000) {
-                state = 5;
+            if(currentTime - startTime >= 15000) {
+                state = 8;
                 startTime = currentTime;
                 DCCurrentPwm[1] = 0;
             }
             break;
         case -1:
             DCCurrentPwm[1] = -PWM_MAX/2;
+            if(digitalRead(MAKITORI_BUTTON_PIN) == LOW) {
+                state = 0;
+                DCCurrentPwm[1] = 0;
+                startTime = currentTime;
+            }
 
             break;
     }
@@ -405,5 +417,6 @@ void loop() {
             }
         }
         Serial.println("====================================");
+        Serial.print("state: "); Serial.println(state);
     }
 }
