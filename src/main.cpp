@@ -24,6 +24,12 @@
 #include <Wire.h>
 #include <Adafruit_PWMServoDriver.h>
 
+#define SERVOMIN  150 // This is the 'minimum' pulse length count (out of 4096)
+#define SERVOMAX  600 // This is the 'maximum' pulse length count (out of 4096)
+#define USMIN  600 // This is the rounded 'minimum' microsecond length based on the minimum pulse of 150
+#define USMAX  2400 // This is the rounded 'maximum' microsecond length based on the maximum pulse of 600
+#define SERVO_FREQ 50 // Analog servos run at ~50 Hz updates
+
 // ============================================================
 // 設定
 // ============================================================
@@ -47,7 +53,7 @@ static constexpr float PWM_FREQ = 1000.0f;
 
 static constexpr uint16_t PWM_MAX = 4095;
 
-static constexpr uint8_t NUM_DC_MOTORS = 4;
+static constexpr uint8_t NUM_DC_MOTORS = 5;
 
 struct MotorConfig {
     uint8_t fin_ch;  // PCA9685 FINチャンネル
@@ -58,11 +64,17 @@ static const MotorConfig MOTORS[NUM_DC_MOTORS] = {
     { 0, 1 },  // Motor 0: FIN=ch0, RIN=ch1
     { 2, 3 },  // Motor 1: FIN=ch2, RIN=ch3
     { 4, 5 },  // Motor 2: FIN=ch4, RIN=ch5
-    { 6, 7 }  // Motor 3: FIN=ch6, RIN=ch7
+    { 6, 7 },  // Motor 3: FIN=ch6, RIN=ch7
+    { 8, 9 }   // Motor 4: FIN=ch8, RIN=ch9
 };
 
 static constexpr uint8_t START_BUTTON_PIN = 2; // スタートボタンのピン番号
 static constexpr uint8_t MAKITORI_BUTTON_PIN = 3; // マキトリボタンのピン番号
+
+static constexpr uint8_t NUM_SE = 7;
+static constexpr uint8_t SE_ADDR = 0x60;
+static constexpr uint16_t SE_OPEN[NUM_SE] = {1900,1500,1100,600,1000,800,1600};
+static constexpr uint16_t SE_CLOSE[NUM_SE] = {2400,1900,1600,1500,2000,1800,2400};
 // ============================================================
 // グローバル
 // ============================================================
@@ -85,7 +97,9 @@ bool    isForward = true;
 
 float currentErpm[NUM_VESCS] = { 0 };
 int DCCurrentPwm[NUM_DC_MOTORS] = { 0 };
+int SECurrentPwm[NUM_SE] = { 0 };
 int lastDCPwm[NUM_DC_MOTORS] = {0};
+int lastSEPwm[NUM_SE] = {0};
 
 int speed = 0;
 unsigned long startTime;
@@ -93,6 +107,7 @@ unsigned long currentTime;
 int state = 0;
 
 Adafruit_PWMServoDriver dc_pwm = Adafruit_PWMServoDriver(DC_ADDR);
+Adafruit_PWMServoDriver se_pwm = Adafruit_PWMServoDriver(SE_ADDR);
 
 // ============================================================
 // ISR（割り込みハンドラ） ── フラグを立てるだけ
@@ -181,6 +196,13 @@ void left(float erpm) {
     currentErpm[3] = -abs(erpm*0.5);
 }
 
+void right(float erpm) {
+    currentErpm[0] =  abs(erpm);
+    currentErpm[1] = -abs(erpm);
+    currentErpm[2] = -abs(erpm);
+    currentErpm[3] =  abs(erpm);
+}
+
 /**
  * 全台停止
  */
@@ -242,6 +264,7 @@ void printTelemetry(const VESC_CAN::Telemetry &t, float targetErpm) {
 void setup() {
     Serial.begin(115200);
     pinMode(START_BUTTON_PIN, INPUT_PULLDOWN);
+    pinMode(MAKITORI_BUTTON_PIN, INPUT);
 
     if (!vesc.initialize()) {
         Serial.println("[ERROR] CAN バス初期化失敗");
@@ -251,6 +274,11 @@ void setup() {
 
     dc_pwm.begin();
     dc_pwm.setPWMFreq(PWM_FREQ);
+
+    se_pwm.begin();
+    se_pwm.setOscillatorFrequency(27000000);
+    se_pwm.setPWMFreq(SERVO_FREQ);
+
     Wire.setClock(400000);
 
     if (!setupTimer(timerCmd,    CMD_INTERVAL_HZ,    onTimerCmd))    Serial.println("[ERROR] timerCmd 初期化失敗");
@@ -258,6 +286,9 @@ void setup() {
     if (!setupTimer(timerDC,     DC_INTERVAL_HZ,     onTimerDC))     Serial.println("[ERROR] timerDC 初期化失敗");
     Serial.println("[開始] 前進");
     startTime = millis();
+    for(uint8_t i = 0; i < NUM_SE; i++) {
+        SECurrentPwm[i] = SE_CLOSE[i];
+    }
 
 }
 
@@ -284,6 +315,13 @@ void loop() {
             lastDCPwm[DCCmdIndex] = DCCurrentPwm[DCCmdIndex];
         }
 
+        if(SECurrentPwm[DCCmdIndex] != lastSEPwm[DCCmdIndex]) {
+
+            se_pwm.writeMicroseconds(DCCmdIndex, SECurrentPwm[DCCmdIndex]);
+
+            lastSEPwm[DCCmdIndex] = SECurrentPwm[DCCmdIndex];
+        }
+
         DCCmdIndex = (DCCmdIndex + 1) % NUM_DC_MOTORS;
     }
 
@@ -306,91 +344,181 @@ void loop() {
             } else {
                 reverse(TARGET_ERPM);
             }
-            if(currentTime - startTime >= 13000) {
-                state = 2;
+            if(currentTime - startTime >= 8000) {
+                state++;
                 startTime = currentTime;
                 reverse(1);
             }
             break;
         case 2:
+            SECurrentPwm[0] = SE_OPEN[0];
+            if(currentTime - startTime >= 5000) {
+                state++;
+                startTime = currentTime;
+                SECurrentPwm[0] = SE_CLOSE[0];
+            }
+            break;
+        case 3:
+            if((currentTime - startTime)*3 <= TARGET_ERPM) {
+                reverse((currentTime - startTime)*3);
+            } else {
+                reverse(TARGET_ERPM);
+            }
+            if(currentTime - startTime >= 10000) {
+                state++;
+                startTime = currentTime;
+                reverse(1);
+            }
+            break;
+        case 4:
             if((currentTime - startTime)*5 <= TARGET_ERPM) {
                 left((currentTime - startTime)*5);
             } else {
                 left(TARGET_ERPM);
             }
             if(currentTime - startTime >= 6000) {
-                state = 3;
+                state++;
                 startTime = currentTime;
                 reverse(1);
             }
             break;
-        case 3:
+        case 5:
             if((currentTime - startTime)*5 <= TARGET_ERPM) {
                 reverse((currentTime - startTime)*5);
             } else {
                 reverse(TARGET_ERPM);
             }
             if(currentTime - startTime >= 3000) {
-                state = 4;
+                state++;
                 startTime = currentTime;
                 reverse(1);
                 DCCurrentPwm[1] = PWM_MAX/2;
             }
             break;
-        case 4:
+        case 6:
             if(currentTime - startTime >= 11000) {
-                state = 5;
+                state++;
                 startTime = currentTime;
                 DCCurrentPwm[1] = 0;
             }
             break;
-        case 5:
+        case 7:
             if((currentTime - startTime)*5 <= TARGET_ERPM) {
                 left((currentTime - startTime)*5);
             } else {
                 left(TARGET_ERPM);
             }
-            if(currentTime - startTime >= 8000) {
-                state = 6;
+            if(currentTime - startTime >= 9000) {
+                state++;
                 startTime = currentTime;
                 reverse(1);
             }
             break;
-        case 6:
+        case 8:
+            if((currentTime - startTime)*5 <= TARGET_ERPM) {
+                right((currentTime - startTime)*5);
+            } else {
+                right(TARGET_ERPM);
+            }
+            if(currentTime - startTime >= 2000) {
+                state++;
+                startTime = currentTime;
+                reverse(1);
+            }
+            break;
+        case 9:
             if((currentTime - startTime)*5 <= TARGET_ERPM) {
                 reverse((currentTime - startTime)*5);
             } else {
                 reverse(TARGET_ERPM);
             }
-            if(currentTime - startTime >= 4000) {
-                state = 7;
+            if(currentTime - startTime >= 2000) {
+                state++;
                 startTime = currentTime;
                 reverse(1);
                 DCCurrentPwm[0] = PWM_MAX;
                 DCCurrentPwm[2] = -PWM_MAX;
+                DCCurrentPwm[3] = -PWM_MAX;
+                DCCurrentPwm[4] = -PWM_MAX;
             }
             break;
-        case 7:
-            if((currentTime - startTime)*5 <= TARGET_ERPM/4) {
+        case 10:
+            if((currentTime - startTime)*5 <= TARGET_ERPM/8) {
                 forward((currentTime - startTime)*5);
             } else {
-                forward(TARGET_ERPM/4);
+                forward(TARGET_ERPM/8);
             }
             if(currentTime - startTime >= 30000) {
-                state = 8;
+                state++;
                 startTime = currentTime;
                 forward(1);
-                DCCurrentPwm[0] = 0;
                 DCCurrentPwm[2] = 0;
+                DCCurrentPwm[4] = 0;
                 DCCurrentPwm[1] = -PWM_MAX/2;
             }
             break;
-        case 8:
+        case 11:
             if(currentTime - startTime >= 15000) {
-                state = 8;
+                state++;
                 startTime = currentTime;
                 DCCurrentPwm[1] = 0;
             }
+            break;
+        case 12:
+            if((currentTime - startTime)*5 <= TARGET_ERPM) {
+                reverse((currentTime - startTime)*5);
+            } else {
+                reverse(TARGET_ERPM);
+            }
+            if(currentTime - startTime >= 12000) {
+                state++;
+                startTime = currentTime;
+                reverse(1);
+            }
+            break;
+        case 13:
+            if((currentTime - startTime)*5 <= TARGET_ERPM) {
+                right((currentTime - startTime)*5);
+            } else {
+                right(TARGET_ERPM);
+            }
+            if(currentTime - startTime >= 10000) {
+                state++;
+                DCCurrentPwm[0] = 0;
+                DCCurrentPwm[3] = 0;
+                startTime = currentTime;
+                reverse(1);
+            }
+            break;
+        case 14:
+            if((currentTime - startTime)*5 <= TARGET_ERPM) {
+                forward((currentTime - startTime)*5);
+            } else {
+                forward(TARGET_ERPM);
+            }
+            if(currentTime - startTime >= 4000) {
+                state++;
+                startTime = currentTime;
+                reverse(1);
+            }
+            break;
+        case 15:
+            SECurrentPwm[2] = SE_OPEN[2];
+            if(currentTime - startTime >= 10000) {
+                state++;
+                startTime = currentTime;
+                SECurrentPwm[2] = SE_CLOSE[2];
+            }
+            break;
+        case 16:
+            SECurrentPwm[0] = SE_OPEN[0];
+            if(currentTime - startTime >= 5000) {
+                state++;
+                startTime = currentTime;
+                SECurrentPwm[0] = SE_CLOSE[0];
+            }
+            break;
+        case 17:
             break;
         case -1:
             DCCurrentPwm[1] = -PWM_MAX/2;

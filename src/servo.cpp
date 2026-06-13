@@ -2,7 +2,10 @@
 #include <Wire.h>
 #include <Adafruit_PWMServoDriver.h>
 
-static constexpr uint8_t SE_ADDR = 0x41;
+static constexpr uint8_t NUM_SE = 7;
+static constexpr uint8_t SE_ADDR = 0x60;
+static constexpr uint16_t SE_OPEN[NUM_SE] = {1900,1500,1100,600,1000,800,1600};
+static constexpr uint16_t SE_CLOSE[NUM_SE] = {2400,1900,1600,1500,2000,1800,2400};
 
 #define SERVOMIN  150 // This is the 'minimum' pulse length count (out of 4096)
 #define SERVOMAX  600 // This is the 'maximum' pulse length count (out of 4096)
@@ -48,11 +51,13 @@ void loop() {
     //     stopAll();
     // }
     delay(3000);
-    for(int j = 0; j < 30; j++) {
-        for(uint8_t i = 0; i < 7; i++) {
-            se_pwm.writeMicroseconds(6, j*100);
-            Serial.println(j*100);
-        }
-        delay(5000);
+    for(uint8_t i = 0; i < 7; i++) {
+        se_pwm.writeMicroseconds(i, SE_OPEN[i]);
+        Serial.println(SE_OPEN[i]);
+    }
+    delay(5000);
+    for(uint8_t i = 0; i < 7; i++) {
+        se_pwm.writeMicroseconds(i, SE_CLOSE[i]);
+        Serial.println(SE_CLOSE[i]);
     }
 }
