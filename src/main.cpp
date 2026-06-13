@@ -73,7 +73,7 @@ static constexpr uint8_t MAKITORI_BUTTON_PIN = 3; // マキトリボタンのピ
 
 static constexpr uint8_t NUM_SE = 7;
 static constexpr uint8_t SE_ADDR = 0x60;
-static constexpr uint16_t SE_OPEN[NUM_SE] = {1900,1500,1100,600,1000,800,1600};
+static constexpr uint16_t SE_OPEN[NUM_SE] = {1900,1450,1100,600,1000,800,1600};
 static constexpr uint16_t SE_CLOSE[NUM_SE] = {2400,1900,1600,1500,2000,1800,2400};
 // ============================================================
 // グローバル
@@ -198,9 +198,9 @@ void left(float erpm) {
 
 void right(float erpm) {
     currentErpm[0] =  abs(erpm);
-    currentErpm[1] = -abs(erpm*0.5);
+    currentErpm[1] = -abs(erpm);
     currentErpm[2] = -abs(erpm);
-    currentErpm[3] =  abs(erpm*0.5);
+    currentErpm[3] =  abs(erpm);
 }
 
 /**
@@ -344,33 +344,13 @@ void loop() {
             } else {
                 reverse(TARGET_ERPM);
             }
-            if(currentTime - startTime >= 8000) {
+            if(currentTime - startTime >= 13000) {
                 state++;
                 startTime = currentTime;
                 reverse(1);
             }
             break;
         case 2:
-            SECurrentPwm[0] = SE_OPEN[0];
-            if(currentTime - startTime >= 5000) {
-                state++;
-                startTime = currentTime;
-                SECurrentPwm[0] = SE_CLOSE[0];
-            }
-            break;
-        case 3:
-            if((currentTime - startTime)*3 <= TARGET_ERPM) {
-                reverse((currentTime - startTime)*3);
-            } else {
-                reverse(TARGET_ERPM);
-            }
-            if(currentTime - startTime >= 10000) {
-                state++;
-                startTime = currentTime;
-                reverse(1);
-            }
-            break;
-        case 4:
             if((currentTime - startTime)*5 <= TARGET_ERPM) {
                 left((currentTime - startTime)*5);
             } else {
@@ -382,41 +362,41 @@ void loop() {
                 reverse(1);
             }
             break;
-        case 5:
+        case 3:
             if((currentTime - startTime)*5 <= TARGET_ERPM) {
                 reverse((currentTime - startTime)*5);
             } else {
                 reverse(TARGET_ERPM);
             }
-            if(currentTime - startTime >= 3000) {
+            if(currentTime - startTime >= 6000) {
                 state++;
                 startTime = currentTime;
                 reverse(1);
                 DCCurrentPwm[1] = PWM_MAX/2;
             }
             break;
-        case 6:
+        case 4:
             if(currentTime - startTime >= 11000) {
                 state++;
                 startTime = currentTime;
                 DCCurrentPwm[1] = 0;
             }
             break;
-        case 7:
-            if((currentTime - startTime)*5 <= TARGET_ERPM) {
-                left((currentTime - startTime)*5);
+        case 5:
+            if((currentTime - startTime)*3 <= TARGET_ERPM) {
+                left((currentTime - startTime)*3);
             } else {
                 left(TARGET_ERPM);
             }
-            if(currentTime - startTime >= 9000) {
+            if(currentTime - startTime >=10000) {
                 state++;
                 startTime = currentTime;
                 reverse(1);
             }
             break;
-        case 8:
-            if((currentTime - startTime)*5 <= TARGET_ERPM) {
-                right((currentTime - startTime)*5);
+        case 6:
+            if((currentTime - startTime)*3 <= TARGET_ERPM) {
+                right((currentTime - startTime)*3);
             } else {
                 right(TARGET_ERPM);
             }
@@ -426,7 +406,7 @@ void loop() {
                 reverse(1);
             }
             break;
-        case 9:
+        case 7:
             if((currentTime - startTime)*5 <= TARGET_ERPM) {
                 reverse((currentTime - startTime)*5);
             } else {
@@ -442,7 +422,7 @@ void loop() {
                 DCCurrentPwm[4] = -PWM_MAX;
             }
             break;
-        case 10:
+        case 8:
             if((currentTime - startTime)*5 <= TARGET_ERPM/8) {
                 forward((currentTime - startTime)*3);
             } else {
@@ -452,25 +432,42 @@ void loop() {
                 state++;
                 startTime = currentTime;
                 forward(1);
+            }
+            break;
+        case 9:
+            if(currentTime-startTime >= 10000) {
+                state++;
+                startTime = currentTime
                 DCCurrentPwm[2] = 0;
                 DCCurrentPwm[4] = 0;
                 DCCurrentPwm[1] = -PWM_MAX/2;
             }
-            break;
-        case 11:
-            if(currentTime - startTime >= 15000) {
-                state++;
-                startTime = currentTime;
-                DCCurrentPwm[1] = 0;
-            }
-            break;
-        case 12:
+        case 10:
             if((currentTime - startTime)*5 <= TARGET_ERPM) {
                 reverse((currentTime - startTime)*5);
             } else {
                 reverse(TARGET_ERPM);
             }
             if(currentTime - startTime >= 12000) {
+                state++;
+                startTime = currentTime;
+                reverse(1);
+            }
+            break;
+        case 11:
+            if(currentTime - startTime >= 3000) {
+                state++;
+                startTime = currentTime;
+                DCCurrentPwm[1] = 0;
+            }
+            break;
+        case 12:
+            if((currentTime - startTime)%4000 <= 2000) {
+                right((currentTime - startTime)%4000*5);
+            } else {
+                reverse(((currentTime - startTime)%4000-2000)*5);
+            }
+            if(currentTime - startTime >= 44000) {
                 state++;
                 startTime = currentTime;
                 reverse(1);
@@ -526,7 +523,11 @@ void loop() {
             }
             break;
         case -3:
-            right(TARGET_ERPM);
+            if((currentTime - startTime)%4000 <= 2000) {
+                right((currentTime - startTime)%4000*5);
+            } else {
+                reverse(((currentTime - startTime)%4000-2000)*5);
+            }
             if(digitalRead(MAKITORI_BUTTON_PIN) == LOW) {
                 reverse(1);
                 state = 0;
