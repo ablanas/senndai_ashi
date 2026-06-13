@@ -65,7 +65,7 @@ static const MotorConfig MOTORS[NUM_DC_MOTORS] = {
     { 2, 3 },  // Motor 1: FIN=ch2, RIN=ch3
     { 4, 5 },  // Motor 2: FIN=ch4, RIN=ch5
     { 6, 7 },  // Motor 3: FIN=ch6, RIN=ch7
-    { 8, 9 }   // Motor 4: FIN=ch8, RIN=ch9
+    { 10, 11 }   // Motor 4: FIN=ch10, RIN=ch11
 };
 
 static constexpr uint8_t START_BUTTON_PIN = 2; // スタートボタンのピン番号
@@ -198,9 +198,9 @@ void left(float erpm) {
 
 void right(float erpm) {
     currentErpm[0] =  abs(erpm);
-    currentErpm[1] = -abs(erpm);
+    currentErpm[1] = -abs(erpm*0.5);
     currentErpm[2] = -abs(erpm);
-    currentErpm[3] =  abs(erpm);
+    currentErpm[3] =  abs(erpm*0.5);
 }
 
 /**
@@ -444,9 +444,9 @@ void loop() {
             break;
         case 10:
             if((currentTime - startTime)*5 <= TARGET_ERPM/8) {
-                forward((currentTime - startTime)*5);
+                forward((currentTime - startTime)*3);
             } else {
-                forward(TARGET_ERPM/8);
+                forward(TARGET_ERPM/6);
             }
             if(currentTime - startTime >= 30000) {
                 state++;
@@ -478,21 +478,7 @@ void loop() {
             break;
         case 13:
             if((currentTime - startTime)*5 <= TARGET_ERPM) {
-                right((currentTime - startTime)*5);
-            } else {
-                right(TARGET_ERPM);
-            }
-            if(currentTime - startTime >= 10000) {
-                state++;
-                DCCurrentPwm[0] = 0;
-                DCCurrentPwm[3] = 0;
-                startTime = currentTime;
-                reverse(1);
-            }
-            break;
-        case 14:
-            if((currentTime - startTime)*5 <= TARGET_ERPM) {
-                forward((currentTime - startTime)*5);
+                forward((currentTime - startTime)*3);
             } else {
                 forward(TARGET_ERPM);
             }
@@ -502,15 +488,15 @@ void loop() {
                 reverse(1);
             }
             break;
-        case 15:
-            SECurrentPwm[2] = SE_OPEN[2];
+        case 14:
+            SECurrentPwm[1] = SE_OPEN[1];
             if(currentTime - startTime >= 10000) {
                 state++;
                 startTime = currentTime;
-                SECurrentPwm[2] = SE_CLOSE[2];
+                SECurrentPwm[1] = SE_CLOSE[1];
             }
             break;
-        case 16:
+        case 15:
             SECurrentPwm[0] = SE_OPEN[0];
             if(currentTime - startTime >= 5000) {
                 state++;
@@ -518,7 +504,7 @@ void loop() {
                 SECurrentPwm[0] = SE_CLOSE[0];
             }
             break;
-        case 17:
+        case 16:
             break;
         case -1:
             DCCurrentPwm[1] = -PWM_MAX/2;
@@ -529,6 +515,23 @@ void loop() {
             }
 
             break;
+        case -2:
+            DCCurrentPwm[0] = PWM_MAX;
+            DCCurrentPwm[3] = -PWM_MAX;
+            if(digitalRead(MAKITORI_BUTTON_PIN) == LOW) {
+                state = 0;
+                DCCurrentPwm[0] = 0;
+                DCCurrentPwm[3] = 0;
+                startTime = currentTime;
+            }
+            break;
+        case -3:
+            right(TARGET_ERPM);
+            if(digitalRead(MAKITORI_BUTTON_PIN) == LOW) {
+                reverse(1);
+                state = 0;
+                startTime = currentTime;
+            }
     }
 
     // テレメトリ表示（1秒ごと）
